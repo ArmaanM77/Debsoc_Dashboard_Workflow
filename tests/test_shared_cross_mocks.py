@@ -12,6 +12,7 @@ class SharedCrossMocksTest(Database):
         cls.sql((__import__('pathlib').Path(__file__).resolve().parents[1] / 'migrations/20261027_shared_cross_mocks.sql').read_text())
         cls.sql((__import__('pathlib').Path(__file__).resolve().parents[1] / 'migrations/20261027_simple_cross_mock_submission.sql').read_text())
         cls.sql((__import__('pathlib').Path(__file__).resolve().parents[1] / 'migrations/20261027_cross_mock_matching.sql').read_text())
+        cls.sql((__import__('pathlib').Path(__file__).resolve().parents[1] / 'migrations/20261130_cross_mock_edits.sql').read_text())
         cls.sql("INSERT INTO public.dk_cross_roster(member_key,member_name,year) SELECT lower(n),n,'1' FROM unnest(ARRAY['Alice','Bob','Carol','Dave','Eve','Frank','Grace','Hana','Ivan']) n")
 
     def setUp(self):
@@ -46,6 +47,34 @@ class SharedCrossMocksTest(Database):
         command=self.query(number,data).replace('dk_cross_submit(', 'dk_cross_submit_simple(')
         result=self.sql(command,success=success)
         return result.stdout.strip().splitlines()[-1] if success else result
+
+    def test_edit_by_id_updates_room_but_prioritizes_members_own_fields(self):
+        first=self.simple(entry=self.entry(participants=[self.speaker('alice',score=72),self.speaker('bob',score=74)]))
+        second=self.simple(entry=self.entry(motion='This House would invest in trains.'))
+        def edit(user,changes,reference="NULL",success=True):
+            payload=json.dumps(changes)
+            return self.sql(self.as_user(user,f"SELECT public.dk_cross_edit_entry('{first}','{payload}',{reference});"),success=success)
+        edit(1,[{'member_key':'alice','score':78.5,'speaker_position':1},{'member_key':'bob','score':75,'speaker_position':2}],"'  Code testing  '")
+        edit(2,[{'member_key':'bob','score':79,'speaker_position':3}])
+        skipped=edit(1,[{'member_key':'bob','score':81,'speaker_position':2}]).stdout
+        self.assertIn('Bob (score)',skipped)
+        self.assertIn('Bob (position)',skipped)
+        edit(3,[{'member_key':'alice','score':82}],"'No'",success=False)
+        edit(1,[{'member_key':'alice','score':120}],success=False)
+        edit(1,[{'member_key':'alice','speaker_position':3}],success=False)
+        self.assertEqual(self.scalar("SELECT count(*) FROM public.dk_cross_debates"),'2')
+        self.assertEqual(self.scalar(f"SELECT motion_reference || ':' || motion FROM public.dk_cross_debates_feed_v2() WHERE id='{first}'"),'Code testing:This House would test its code.')
+        self.assertEqual(self.scalar(f"SELECT motion FROM public.dk_cross_debates WHERE id='{second}'"),'This House would invest in trains.')
+        self.assertEqual(self.scalar(f"SELECT string_agg(speaker_score::text||':'||speaker_position,',' ORDER BY member_key) FROM public.dk_cross_participants WHERE debate_id='{first}'"),'78.5:1,79:3')
+
+    def test_new_submission_accepts_reference_and_lists_it_in_public_feed(self):
+        entry=self.entry(motion_reference='Coding',participants=[dict(self.speaker('alice'),speaker_position=3)])
+        command=self.query(1,entry).replace('dk_cross_submit(', 'dk_cross_submit_with_reference(')
+        game=self.scalar(command).splitlines()[-1]
+        self.assertEqual(self.scalar(f"SELECT motion_reference FROM public.dk_cross_debates_feed_v2() WHERE id='{game}'"),'Coding')
+        self.assertEqual(self.scalar(f"SELECT participants->0->>'speaker_position' FROM public.dk_cross_debates_feed_v2() WHERE id='{game}'"),'3')
+        invalid=dict(entry,format='BP')
+        self.sql(self.query(1,invalid).replace('dk_cross_submit(', 'dk_cross_submit_with_reference('),success=False)
 
     def test_simple_form_merges_without_round_or_debate_selector(self):
         game=self.simple()
