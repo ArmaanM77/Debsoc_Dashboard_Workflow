@@ -13,6 +13,7 @@ class SharedCrossMocksTest(Database):
         cls.sql((__import__('pathlib').Path(__file__).resolve().parents[1] / 'migrations/20261027_simple_cross_mock_submission.sql').read_text())
         cls.sql((__import__('pathlib').Path(__file__).resolve().parents[1] / 'migrations/20261027_cross_mock_matching.sql').read_text())
         cls.sql((__import__('pathlib').Path(__file__).resolve().parents[1] / 'migrations/20261130_cross_mock_edits.sql').read_text())
+        cls.sql((__import__('pathlib').Path(__file__).resolve().parents[1] / 'migrations/20261201_cross_mock_room_corrections.sql').read_text())
         cls.sql("INSERT INTO public.dk_cross_roster(member_key,member_name,year) SELECT lower(n),n,'1' FROM unnest(ARRAY['Alice','Bob','Carol','Dave','Eve','Frank','Grace','Hana','Ivan']) n")
 
     def setUp(self):
@@ -47,6 +48,24 @@ class SharedCrossMocksTest(Database):
         command=self.query(number,data).replace('dk_cross_submit(', 'dk_cross_submit_simple(')
         result=self.sql(command,success=success)
         return result.stdout.strip().splitlines()[-1] if success else result
+
+    def test_room_correction_preserves_id_and_protects_self_reported_participation(self):
+        game=self.simple()
+        motion='This House would test its code.'
+        expected=[['alice','Speaker',1],['bob','Speaker',1]]
+        next_lineup=[self.speaker('alice'),self.speaker('carol'),dict(member_key='bob',role='Adjudicator',team_slot=None)]
+        def correct(user,lineup,seen,success=True):
+            return self.sql(self.as_user(user,f"SELECT public.dk_cross_edit_room('{game}','[]',NULL,'Corrected motion','{json.dumps(lineup)}','{json.dumps(seen)}','{motion}');"),success=success)
+        correct(4,next_lineup,expected,False)
+        correct(1,next_lineup,expected[:1],False)
+        correct(1,next_lineup,expected)
+        self.assertEqual(self.scalar(f"SELECT motion FROM public.dk_cross_debates WHERE id='{game}'"),'Corrected motion')
+        self.assertEqual(self.scalar(f"SELECT string_agg(member_key||':'||role,',' ORDER BY member_key) FROM public.dk_cross_participants WHERE debate_id='{game}' AND NOT withdrawn"),'alice:Speaker,bob:Adjudicator,carol:Speaker')
+        self.sql(self.as_user(2,f"SELECT public.dk_cross_edit_entry('{game}','[{{\"member_key\":\"bob\",\"score\":8}}]',NULL);"))
+        new_expected=[['alice','Speaker',1],['bob','Adjudicator',None],['carol','Speaker',1]]
+        result=correct(1,[self.speaker('alice'),self.speaker('carol')],new_expected,False)
+        self.assertIn('member entered their own participation',result.stderr)
+        self.assertEqual(self.scalar("SELECT count(*) FROM public.dk_cross_debates"),'1')
 
     def test_edit_by_id_updates_room_but_prioritizes_members_own_fields(self):
         first=self.simple(entry=self.entry(participants=[self.speaker('alice',score=72),self.speaker('bob',score=74)]))
