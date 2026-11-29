@@ -40,6 +40,11 @@ Tabbycat debate data, profiles or tournament entries. The retired per-account
 
 ## Activation
 
+The additive `20261130_cross_mock_edits.sql` keeps existing debate IDs and texts.
+Recorded participants can update a room’s scores, speaker positions and short motion
+reference by ID. A member’s own score or position takes priority over other reports.
+Untyped positions stay blank; AP has three positions and BP has two.
+
 1. Merge only after isolated PostgreSQL tests pass on the PR.
 2. Manually run **Activate shared cross mocks** on main. This reruns isolated tests,
    then invokes the existing encrypted full Supabase backup workflow.
