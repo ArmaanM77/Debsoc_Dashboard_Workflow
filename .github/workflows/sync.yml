@@ -5,6 +5,12 @@ on:
     - cron: '0 */2 * * *'   # every 2 hours
   workflow_dispatch:          # manual trigger from GitHub UI
 
+# Each run mirrors all rounds. Serialize writes; a newer queued run can cover
+# several completions while the current full sync finishes.
+concurrency:
+  group: render-supabase-mirror
+  cancel-in-progress: false
+
 jobs:
   sync:
     runs-on: ubuntu-latest
