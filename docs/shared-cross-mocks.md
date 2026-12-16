@@ -40,17 +40,25 @@ Tabbycat debate data, profiles or tournament entries. The retired per-account
 
 ## Activation
 
-The additive `20261130_cross_mock_edits.sql` keeps existing debate IDs and texts.
-Recorded participants can update a room’s scores, speaker positions and short motion
-reference by ID. A member’s own score or position takes priority over other reports.
-Untyped positions stay blank; AP has three positions and BP has two.
+The current editor uses `dk_cross_save_room_v3` and `dk_cross_debates_feed_v3` from
+`20261217_cross_mock_replies_and_feedback.sql`. Any verified, roster-linked member may
+add or edit a whole room without being in its lineup. A revision check rejects stale
+edits. The old endpoints remain available for older clients and retain their prior rules.
+If a matching mock already exists, open it from the archive instead of creating a copy.
+
+Teams can select the same speaker more than once within the substantive slots. Each
+team can also add one optional reply by one of its substantive speakers (30–50 in
+half-point steps). Extra speeches are shown in the room without adding attendance or
+headline speaker-score samples. Adjudicator feedback is optional plain text and is
+visible in the public archive. The feed includes the original creation time, not the
+last edit time, for ordering mocks on the same date.
 
 1. Merge only after isolated PostgreSQL tests pass on the PR.
 2. Manually run **Activate shared cross mocks** on main. This reruns isolated tests,
    then invokes the existing encrypted full Supabase backup workflow.
 3. Installation depends on backup success. It applies the SQL in one transaction and
    imports the validated society Sheet into `dk_cross_roster`.
-4. Deploy the frontend only after both public read RPCs succeed and private-table access fails.
+4. Deploy the frontend only after the v3 feed succeeds and anonymous writes remain denied.
 
 The existing two-hour society sync refreshes the name allowlist. Invalid or empty sheets
 are rejected before any roster changes. Names removed from the sheet are deactivated,
