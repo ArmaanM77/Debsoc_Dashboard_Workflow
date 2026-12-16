@@ -14,6 +14,7 @@ class SharedCrossMocksTest(Database):
         cls.sql((__import__('pathlib').Path(__file__).resolve().parents[1] / 'migrations/20261027_cross_mock_matching.sql').read_text())
         cls.sql((__import__('pathlib').Path(__file__).resolve().parents[1] / 'migrations/20261130_cross_mock_edits.sql').read_text())
         cls.sql((__import__('pathlib').Path(__file__).resolve().parents[1] / 'migrations/20261201_cross_mock_room_corrections.sql').read_text())
+        cls.sql((__import__('pathlib').Path(__file__).resolve().parents[1] / 'migrations/20261217_cross_mock_replies_and_feedback.sql').read_text())
         cls.sql("INSERT INTO public.dk_cross_roster(member_key,member_name,year) SELECT lower(n),n,'1' FROM unnest(ARRAY['Alice','Bob','Carol','Dave','Eve','Frank','Grace','Hana','Ivan']) n")
 
     def setUp(self):
@@ -42,6 +43,29 @@ class SharedCrossMocksTest(Database):
 
     def scalar(self, sql):
         return self.sql(sql).stdout.strip()
+
+    def test_shared_editor_supports_nonparticipants_and_keeps_reply_out_of_attendance(self):
+        entry=self.entry(participants=[dict(self.speaker('alice',score=75),speaker_position=1),
+            dict(self.speaker('alice',score=77),speaker_position=2),
+            dict(self.speaker('alice',score=38.5),speech_kind='reply'),
+            dict(member_key='bob',role='Adjudicator',adj_score=8,adj_feedback='Clear comparisons')])
+        def save(actor, item, success=True):
+            data=json.dumps(item).replace("'","''")
+            return self.sql(self.as_user(actor,f"SELECT public.dk_cross_save_room_v3('{data}'::jsonb);"),success=success)
+        game=save(4,entry).stdout.strip().splitlines()[-1]
+        self.assertEqual(self.scalar(f"SELECT count(*) FROM public.dk_cross_participants WHERE debate_id='{game}' AND NOT withdrawn"),'2')
+        self.assertEqual(self.scalar(f"SELECT extra_speeches->1->>'speaker_score' FROM public.dk_cross_debates_feed_v3() WHERE id='{game}'"),'38.5')
+        self.assertEqual(self.scalar(f"SELECT e->>'adj_feedback' FROM public.dk_cross_debates_feed_v3(), jsonb_array_elements(participants) e WHERE id='{game}' AND e->>'role'='Adjudicator'"),'Clear comparisons')
+        revision=self.scalar(f"SELECT revision FROM public.dk_cross_debates_feed_v3() WHERE id='{game}'")
+        self.assertEqual(self.scalar(f"SELECT (created_at IS NOT NULL)::text FROM public.dk_cross_debates_feed_v3() WHERE id='{game}'"),'true')
+        change=dict(entry,game=game,revision=revision,motion='Corrected motion')
+        save(5,change)
+        self.assertIn('changed',save(4,change,False).stderr)
+        self.assertIn('already exists',save(5,dict(entry,motion='Corrected motion'),False).stderr)
+        self.assertEqual(self.scalar(f"SELECT motion FROM public.dk_cross_debates WHERE id='{game}'"),'Corrected motion')
+        self.assertIn('same team',save(4,dict(entry,motion='Invalid reply',participants=[dict(self.speaker('alice',score=39),speech_kind='reply')]),False).stderr)
+        self.sql("SET ROLE anon; SELECT public.dk_cross_save_room_v3('{}');",success=False)
+        self.sql("SET ROLE anon; SELECT count(*) FROM public.dk_cross_debates_feed_v3();")
 
     def simple(self, number=1, entry=None, success=True):
         data=dict(entry or self.entry());data.pop('round_label',None)
